@@ -6,13 +6,43 @@ function products() {
   return getDb().collection('products');
 }
 
-// GET /products, GET /products?limit=n
-async function findAll(limit) {
-  const cursor = products().find({}, { projection: PROJECTION }).sort({ id: 1 });
+// GET /products — { minPrice, maxPrice, categories, excludeCategory, inStock, q, limit }
+async function findAll(query = {}) {
+  const { minPrice, maxPrice, categories, excludeCategory, inStock, q, limit } = query;
+  const filter = {};
+
+  // $gte / $lte: phải gộp vào CÙNG một object price.
+  // Gán filter.price 2 lần liên tiếp sẽ ghi đè, mất điều kiện đầu.
+  if (minPrice !== undefined || maxPrice !== undefined) {
+    filter.price = {};
+    if (minPrice !== undefined) filter.price.$gte = minPrice;
+    if (maxPrice !== undefined) filter.price.$lte = maxPrice;
+  }
+
+  // $in: thuộc danh sách category
+  if (categories && categories.length > 0) {
+    filter.category = { $in: categories };
+  }
+
+  // $ne: loại trừ 1 category (gộp được với $in ở trên)
+  if (excludeCategory) {
+    filter.category = { ...(filter.category || {}), $ne: excludeCategory };
+  }
+
+  // $gt: còn hàng
+  if (inStock === true) {
+    filter.stock = { $gt: 0 };
+  }
+
+  if (q) filter.name = { $regex: q, $options: 'i' };
+
+  const cursor = products().find(filter, { projection: PROJECTION }).sort({ id: 1 });
+
   if (limit === undefined) return cursor.toArray();
-  if (limit === 0) return [];  // .limit(0) trong Mongo = KHÔNG giới hạn
+  if (limit === 0) return [];
   return cursor.limit(limit).toArray();
 }
+
 
 async function findById(id) {
   if (!Number.isInteger(id)) return null;

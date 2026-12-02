@@ -16,17 +16,50 @@ async function readFields(req) {
   }
 }
 
-// GET /products, GET /products?limit=n
+// Query param dạng số >= 0: { value } hoặc { error }
+function readNonNegativeNumber(params, name) {
+  const raw = params.get(name);
+  if (raw === null) return { value: undefined };
+  if (!/^\d+(\.\d+)?$/.test(raw)) return { error: `${name} must be a number >= 0` };
+  return { value: Number(raw) };
+}
+
+// GET /products?minPrice=&maxPrice=&category=ao,giay&excludeCategory=&inStock=true&q=&limit=
 async function getList(req, res, { url }) {
-  const limitParam = url.searchParams.get('limit');
-  if (limitParam === null) {
-    return sendJson(res, 200, await repo.findAll());
-  }
-  if (!(/^\d+$/.test(limitParam))) {
+  const params = url.searchParams;
+
+  if (params.get('limit') !== null && !/^\d+$/.test(params.get('limit'))) {
     return sendJson(res, 400, { error: 'limit must be an integer >= 0' });
   }
-  return sendJson(res, 200, await repo.findAll(Number(limitParam)));
+
+  const minPrice = readNonNegativeNumber(params, 'minPrice');
+  if (minPrice.error) return sendJson(res, 400, { error: minPrice.error });
+
+  const maxPrice = readNonNegativeNumber(params, 'maxPrice');
+  if (maxPrice.error) return sendJson(res, 400, { error: maxPrice.error });
+
+  if (minPrice.value !== undefined && maxPrice.value !== undefined && minPrice.value > maxPrice.value) {
+    return sendJson(res, 400, { error: 'minPrice must be <= maxPrice' });
+  }
+
+  const categoryParam = params.get('category');
+  const categories = categoryParam
+    ? categoryParam.split(',').map((s) => s.trim()).filter(Boolean)
+    : undefined;
+
+  const items = await repo.findAll({
+    minPrice: minPrice.value,
+    maxPrice: maxPrice.value,
+    categories,
+    excludeCategory: params.get('excludeCategory') || undefined,
+    inStock: params.get('inStock') === 'true',
+    q: params.get('q') || undefined,
+    limit: Number(params.get('limit') ?? NaN) || (params.get('limit') === '0' ? 0 : undefined),
+  });
+
+  return sendJson(res, 200, items);
 }
+
 
 // GET /products/id
 async function getOne(req, res, { id }) {
