@@ -1,0 +1,17 @@
+[
+  {"id": 1,  "name": "áo thun",        "price": 100, "cost": 60,  "stock": 50,  "category": "ao"},
+  {"id": 2,  "name": "quần jean",      "price": 250, "cost": 150, "stock": 30,  "category": "quan"},
+  {"id": 3,  "name": "giày thể thao",  "price": 500, "cost": 320, "stock": 12,  "category": "giay"},
+  {"id": 4,  "name": "áo sơ mi",       "price": 180, "cost": 110, "stock": 25,  "category": "ao"},
+  {"id": 5,  "name": "quần short",     "price": 150, "cost": 90,  "stock": 40,  "category": "quan"},
+  {"id": 6,  "name": "dép lê",         "price": 45,  "cost": 25,  "stock": 100, "category": "giay"},
+  {"id": 7,  "name": "mũ lưỡi trai",   "price": 80,  "cost": 45,  "stock": 60,  "category": "phu-kien"},
+  {"id": 8,  "name": "ba lô",          "price": 350, "cost": 220, "stock": 18,  "category": "phu-kien"},
+  {"id": 9,  "name": "áo khoác",       "price": 420, "cost": 280, "stock": 8,   "category": "ao"},
+  {"id": 10, "name": "quần tây",       "price": 300, "cost": 190, "stock": 22,  "category": "quan"},
+  {"id": 11, "name": "giày tây",       "price": 650, "cost": 430, "stock": 6,   "category": "giay"},
+  {"id": 12, "name": "thắt lưng",      "price": 120, "cost": 70,  "stock": 35,  "category": "phu-kien"},
+  {"id": 13, "name": "áo polo",        "price": 200, "cost": 120, "stock": 45,  "category": "ao"},
+  {"id": 14, "name": "quần jogger",    "price": 230, "cost": 140, "stock": 28,  "category": "quan"},
+  {"id": 15, "name": "túi xách",       "price": 480, "cost": 300, "stock": 10,  "category": "phu-kien"}
+]
