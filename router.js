@@ -3,16 +3,34 @@ const { sendJson } = require('./utils/http');
 const { logRequest, requireAuth } = require('./middleware');
 
 const routes = [
-  { method: 'GET', hasId: false, handler: controller.getList },
-  { method: 'POST', hasId: false, handler: controller.createProduct, middlewares: [requireAuth] },
-  { method: 'GET', hasId: true, handler: controller.getOne },
-  { method: 'PUT', hasId: true, handler: controller.replaceProduct, middlewares: [requireAuth] },
-  { method: 'PATCH', hasId: true, handler: controller.updateProduct, middlewares: [requireAuth] },
-  { method: 'DELETE', hasId: true, handler: controller.removeProduct, middlewares: [requireAuth] },
+  { method: 'GET', pattern: ['products'], handler: controller.getList },
+  { method: 'POST', pattern: ['products'], handler: controller.createProduct, middlewares: [requireAuth] },
+  { method: 'GET', pattern: ['products', ':id'], handler: controller.getOne },
+  { method: 'PUT', pattern: ['products', ':id'], handler: controller.replaceProduct, middlewares: [requireAuth] },
+  { method: 'PATCH', pattern: ['products', ':id'], handler: controller.updateProduct, middlewares: [requireAuth] },
+  { method: 'DELETE', pattern: ['products', ':id'], handler: controller.removeProduct, middlewares: [requireAuth] },
+  { method: 'PATCH', pattern: ['products', ':id', 'stock'], handler: controller.updateStock, middlewares: [requireAuth] },
+  { method: 'POST', pattern: ['products', ':id', 'restore'], handler: controller.restoreProduct, middlewares: [requireAuth] },
 ];
 
 function notFound(res) {
   return sendJson(res, 404, { error: 'not found' });
+}
+
+// So khớp path với pattern; ':id' khớp bất kỳ segment nào
+function matchPattern(pattern, parts) {
+  if (pattern.length !== parts.length) return null;
+
+  const params = {};
+  for (let i = 0; i < pattern.length; i += 1) {
+    const token = pattern[i];
+    if (token.startsWith(':')) {
+      params[token.slice(1)] = parts[i];
+    } else if (token !== parts[i]) {
+      return null;
+    }
+  }
+  return params;
 }
 
 async function handleRequest(req, res) {
@@ -22,19 +40,20 @@ async function handleRequest(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const parts = url.pathname.split('/').filter(Boolean);
 
-    if (parts[0] !== 'products' || parts.length > 2) {
-      return notFound(res);
+    for (const route of routes) {
+      const params = matchPattern(route.pattern, parts);
+      if (!params) continue;
+      if (route.method !== req.method) continue;
+
+      for (const middleware of route.middlewares || []) {
+        if (!(await middleware(req, res))) return;
+      }
+
+      await route.handler(req, res, { url, id: params.id });
+      return;
     }
 
-    const hasId = parts.length === 2;
-    const route = routes.find((r) => r.method === req.method && r.hasId === hasId);
-    if (!route) return notFound(res);
-
-    for (const middleware of route.middlewares || []) {
-      if (!(await middleware(req, res))) return;
-    }
-
-    await route.handler(req, res, { url, id: parts[1] });
+    return notFound(res);
   } catch (err) {
     console.error(err);
     if (!res.headersSent) {

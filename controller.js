@@ -24,22 +24,21 @@ function readNonNegativeNumber(params, name) {
   return { value: Number(raw) };
 }
 
-// GET /products?minPrice=&maxPrice=&category=ao,giay&excludeCategory=&inStock=true&q=&limit=
-async function getList(req, res, { url }) {
-  const params = url.searchParams;
+// Unique index trên name: Mongo trả lỗi E11000
+function isDuplicateKey(err) {
+  return Boolean(err) && err.code === 11000;
+}
 
-  if (params.get('limit') !== null && !/^\d+$/.test(params.get('limit'))) {
-    return sendJson(res, 400, { error: 'limit must be an integer >= 0' });
-  }
-
+// Đọc các filter/sort dùng chung cho list và count
+function buildListQuery(params) {
   const minPrice = readNonNegativeNumber(params, 'minPrice');
-  if (minPrice.error) return sendJson(res, 400, { error: minPrice.error });
+  if (minPrice.error) return { error: minPrice.error };
 
   const maxPrice = readNonNegativeNumber(params, 'maxPrice');
-  if (maxPrice.error) return sendJson(res, 400, { error: maxPrice.error });
+  if (maxPrice.error) return { error: maxPrice.error };
 
   if (minPrice.value !== undefined && maxPrice.value !== undefined && minPrice.value > maxPrice.value) {
-    return sendJson(res, 400, { error: 'minPrice must be <= maxPrice' });
+    return { error: 'minPrice must be <= maxPrice' };
   }
 
   const categoryParam = params.get('category');
@@ -47,19 +46,65 @@ async function getList(req, res, { url }) {
     ? categoryParam.split(',').map((s) => s.trim()).filter(Boolean)
     : undefined;
 
-  const items = await repo.findAll({
-    minPrice: minPrice.value,
-    maxPrice: maxPrice.value,
-    categories,
-    excludeCategory: params.get('excludeCategory') || undefined,
-    inStock: params.get('inStock') === 'true',
-    q: params.get('q') || undefined,
-    limit: Number(params.get('limit') ?? NaN) || (params.get('limit') === '0' ? 0 : undefined),
-  });
-
-  return sendJson(res, 200, items);
+  return {
+    query: {
+      minPrice: minPrice.value,
+      maxPrice: maxPrice.value,
+      categories,
+      excludeCategory: params.get('excludeCategory') || undefined,
+      inStock: params.get('inStock') === 'true',
+      q: params.get('q') || undefined,
+      sort: params.get('sort') || undefined,
+      order: params.get('order') || undefined,
+    },
+  };
 }
 
+// GET /products — không có page: mảng; có page: { data, page, limit, total, totalPages }
+async function getList(req, res, { url }) {
+  const params = url.searchParams;
+
+  const built = buildListQuery(params);
+  if (built.error) return sendJson(res, 400, { error: built.error });
+  const filterQuery = built.query;
+
+  const pageRaw = params.get('page');
+
+  if (pageRaw === null) {
+    const limitRaw = params.get('limit');
+    if (limitRaw !== null && !/^\d+$/.test(limitRaw)) {
+      return sendJson(res, 400, { error: 'limit must be an integer >= 0' });
+    }
+    const limit = limitRaw === null ? undefined : Number(limitRaw);
+    return sendJson(res, 200, await repo.findAll({ ...filterQuery, limit }));
+  }
+
+  if (!/^\d+$/.test(pageRaw) || Number(pageRaw) < 1) {
+    return sendJson(res, 400, { error: 'page must be an integer >= 1' });
+  }
+
+  const limitRaw = params.get('limit') ?? '10';
+  if (!/^\d+$/.test(limitRaw) || Number(limitRaw) < 1 || Number(limitRaw) > 100) {
+    return sendJson(res, 400, { error: 'limit must be an integer between 1 and 100' });
+  }
+
+  const page = Number(pageRaw);
+  const limit = Number(limitRaw);
+  const skip = (page - 1) * limit;
+
+  const [data, total] = await Promise.all([
+    repo.findAll({ ...filterQuery, skip, limit }),
+    repo.count(filterQuery),
+  ]);
+
+  return sendJson(res, 200, {
+    data,
+    page,
+    limit,
+    total,
+    totalPages: Math.ceil(total / limit),
+  });
+}
 
 // GET /products/id
 async function getOne(req, res, { id }) {
@@ -74,10 +119,18 @@ async function createProduct(req, res) {
   const { fields, error } = await readFields(req);
   if (error)
     return sendJson(res, 400, { error });
+
   const validationErr = validateProduct(fields);
   if (validationErr)
     return sendJson(res, 400, { validationErr });
-  return sendJson(res, 201, await repo.create(fields));
+
+  try {
+    return sendJson(res, 201, await repo.create(fields));
+  } catch (err) {
+    if (isDuplicateKey(err))
+      return sendJson(res, 409, { message: 'name already exists' });
+    throw err;
+  }
 }
 
 // PUT /products/id
@@ -85,13 +138,21 @@ async function replaceProduct(req, res, { id }) {
   const { fields, error } = await readFields(req);
   if (error)
     return sendJson(res, 400, { error });
+
   const validationErr = validateProduct(fields);
   if (validationErr)
     return sendJson(res, 400, { validationErr });
-  const product = await repo.replace(parseId(id), fields);
-  if (product === null)
-    return sendJson(res, 404, { error: 'NOT FOUND' });
-  return sendJson(res, 200, product);
+
+  try {
+    const product = await repo.replace(parseId(id), fields);
+    if (product === null)
+      return sendJson(res, 404, { error: 'NOT FOUND' });
+    return sendJson(res, 200, product);
+  } catch (err) {
+    if (isDuplicateKey(err))
+      return sendJson(res, 409, { message: 'name already exists' });
+    throw err;
+  }
 }
 
 // PATCH /products/id
@@ -99,16 +160,24 @@ async function updateProduct(req, res, { id }) {
   const { fields, error } = await readFields(req);
   if (error)
     return sendJson(res, 400, { error });
+
   const validationErr = validatePatch(fields);
   if (validationErr)
     return sendJson(res, 400, { validationErr });
-  const product = await repo.update(parseId(id), fields);
-  if (product === null)
-    return sendJson(res, 404, { error: 'NOT FOUND' });
-  return sendJson(res, 200, product);
+
+  try {
+    const product = await repo.update(parseId(id), fields);
+    if (product === null)
+      return sendJson(res, 404, { error: 'NOT FOUND' });
+    return sendJson(res, 200, product);
+  } catch (err) {
+    if (isDuplicateKey(err))
+      return sendJson(res, 409, { message: 'name already exists' });
+    throw err;
+  }
 }
 
-// DELETE /products/id
+// DELETE /products/id — xoá mềm
 async function removeProduct(req, res, { id }) {
   const deleted = await repo.remove(parseId(id));
   if (deleted === null)
@@ -116,4 +185,44 @@ async function removeProduct(req, res, { id }) {
   return sendJson(res, 200, deleted);
 }
 
-module.exports = { getList, getOne, createProduct, replaceProduct, updateProduct, removeProduct };
+// POST /products/id/restore
+async function restoreProduct(req, res, { id }) {
+  const restored = await repo.restore(parseId(id));
+  if (restored === null)
+    return sendJson(res, 404, { error: 'NOT FOUND' });
+  return sendJson(res, 200, restored);
+}
+
+// PATCH /products/id/stock — body: { "change": -3 }
+async function updateStock(req, res, { id }) {
+  const { fields, error } = await readFields(req);
+  if (error)
+    return sendJson(res, 400, { error });
+
+  const { change } = fields;
+  if (!Number.isInteger(change))
+    return sendJson(res, 400, { message: 'change must be an integer' });
+
+  const productId = parseId(id);
+  const product = await repo.changeStock(productId, change);
+
+  if (product) return sendJson(res, 200, product);
+
+  // null: không tồn tại, hoặc không đủ hàng để trừ
+  const existing = await repo.findById(productId);
+  if (existing === null)
+    return sendJson(res, 404, { error: 'NOT FOUND' });
+
+  return sendJson(res, 409, { message: 'not enough stock' });
+}
+
+module.exports = {
+  getList,
+  getOne,
+  createProduct,
+  replaceProduct,
+  updateProduct,
+  removeProduct,
+  restoreProduct,
+  updateStock,
+};

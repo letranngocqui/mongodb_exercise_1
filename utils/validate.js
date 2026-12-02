@@ -1,4 +1,4 @@
-const rules = {
+const requiredRules = {
   name: (value) => {
     if (typeof value !== 'string' || value.trim() === '') {
       return 'Name must be a non-empty string';
@@ -13,8 +13,32 @@ const rules = {
   }
 };
 
+// Optional fields: may be omitted, but if present must be valid
+const optionalRules = {
+  cost: (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      return 'Cost must be a number >= 0';
+    }
+    return null;
+  },
+  stock: (value) => {
+    if (!Number.isInteger(value) || value < 0) {
+      return 'Stock must be an integer >= 0';
+    }
+    return null;
+  },
+  category: (value) => {
+    if (typeof value !== 'string' || value.trim() === '') {
+      return 'Category must be a non-empty string';
+    }
+    return null;
+  }
+};
+
+const allRules = { ...requiredRules, ...optionalRules };
+
 function findUnknownFields(fields) {
-  const unknownFields = Object.keys(fields).filter((key) => !Object.hasOwn(rules, key));
+  const unknownFields = Object.keys(fields).filter((key) => !Object.hasOwn(allRules, key));
   return unknownFields.length > 0 ? `Fields are not allowed: ${unknownFields.join(',')}` : null;
 }
 
@@ -23,14 +47,20 @@ function validateProduct(fields) {
   if (Object.keys(fields).length === 0)
     return 'Product must contain both name and price fields';
 
-  if (findUnknownFields(fields)) return findUnknownFields(fields);
+  const unknown = findUnknownFields(fields);
+  if (unknown) return unknown;
 
-  for (const key of Object.keys(rules)) {
+  for (const key of Object.keys(requiredRules)) {
     if (!Object.hasOwn(fields, key)) {
       return `Product must have a ${key}`;
     }
-    const err = rules[key](fields[key]);
-    if (err) return err;
+  }
+
+  for (const key of Object.keys(allRules)) {
+    if (Object.hasOwn(fields, key)) {
+      const err = allRules[key](fields[key]);
+      if (err) return err;
+    }
   }
   return null;
 }
@@ -41,11 +71,12 @@ function validatePatch(fields) {
     return 'PATCH request must include at least one field';
   }
 
-  if (findUnknownFields(fields)) return findUnknownFields(fields);
+  const unknown = findUnknownFields(fields);
+  if (unknown) return unknown;
 
-  for (const key of Object.keys(rules)) {
+  for (const key of Object.keys(allRules)) {
     if (Object.hasOwn(fields, key)) {
-      const err = rules[key](fields[key]);
+      const err = allRules[key](fields[key]);
       if (err) return err;
     }
   }
