@@ -1,4 +1,7 @@
 const controller = require('./controller');
+const customerController = require('./customer-controller');
+const orderController = require('./order-controller');
+const reportController = require('./report-controller');
 const { sendJson } = require('./utils/http');
 const { logRequest, requireAuth } = require('./middleware');
 
@@ -11,6 +14,19 @@ const routes = [
   { method: 'DELETE', pattern: ['products', ':id'], handler: controller.removeProduct, middlewares: [requireAuth] },
   { method: 'PATCH', pattern: ['products', ':id', 'stock'], handler: controller.updateStock, middlewares: [requireAuth] },
   { method: 'POST', pattern: ['products', ':id', 'restore'], handler: controller.restoreProduct, middlewares: [requireAuth] },
+
+  { method: 'GET', pattern: ['customers'], handler: customerController.getList },
+  { method: 'POST', pattern: ['customers'], handler: customerController.createCustomer, middlewares: [requireAuth] },
+  { method: 'GET', pattern: ['customers', ':id'], handler: customerController.getOne },
+
+  { method: 'GET', pattern: ['orders'], handler: orderController.getList },
+  { method: 'POST', pattern: ['orders'], handler: orderController.createOrder, middlewares: [requireAuth] },
+  { method: 'GET', pattern: ['orders', ':id'], handler: orderController.getOne },
+  { method: 'PATCH', pattern: ['orders', ':id', 'status'], handler: orderController.updateOrderStatus, middlewares: [requireAuth] },
+
+  { method: 'GET', pattern: ['reports', 'revenue-by-customer'], handler: reportController.revenueByCustomer },
+  { method: 'GET', pattern: ['reports', 'top-products'], handler: reportController.topProducts },
+  { method: 'GET', pattern: ['reports', 'revenue-by-month'], handler: reportController.revenueByMonth },
 ];
 
 function notFound(res) {

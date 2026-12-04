@@ -29,10 +29,16 @@ function getDb() {
   return db;
 }
 
+// Cần cho transaction (startSession)
+function getClient() {
+  if (!client) throw new Error('Database is not connected. Call connect() first.');
+  return client;
+}
+
 async function close() {
   if (client) await client.close();
   client = null;
   db = null;
 }
 
-module.exports = { connect, getDb, close };
+module.exports = { connect, getDb, getClient, close };
