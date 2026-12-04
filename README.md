@@ -47,6 +47,21 @@ Trong Compass, trên database `mongodb_ex_1`:
 
 `seq` là **id đã cấp cuối cùng** (không phải id tiếp theo): POST kế tiếp nhận `seq + 1 = 16`.
 
+### Đơn hàng (Day 34)
+
+```bash
+node create-schemas.js   # $jsonSchema cho customers + orders, unique index orders.code
+node seed-day34.js       # 4 khách + 6 đơn mẫu (3 paid, 1 pending, 2 cancelled)
+```
+
+`create-schemas.js` tạo:
+
+- validator `$jsonSchema` cho `customers` và `orders` (`validationAction: 'error'`)
+- unique index `uniq_order_code` trên `orders.code`
+- index `idx_order_customer`, `idx_order_status_created`
+
+`seed-day34.js` đặt `counters` cho `customers` = 4 và `orders` = 6.
+
 ## 5. Tạo index
 
 ```bash
@@ -140,6 +155,63 @@ Dùng `$inc` (atomic), không đọc-rồi-ghi. Trừ quá số lượng → `40
 Không xoá document, chỉ set `deleted: true` + `deletedAt`. Mọi truy vấn đọc tự động lọc `deleted: { $ne: true }`.
 Phục hồi: `POST /products/:id/restore`.
 
+### Khách hàng — `/customers`
+
+| Method | Endpoint | Auth |
+|---|---|---|
+| GET | `/customers` | Không |
+| GET | `/customers/:id` | Không |
+| POST | `/customers` | Bearer |
+
+```json
+{ "name": "Nguyễn An", "email": "an@example.com" }
+```
+
+### Đơn hàng — `/orders`
+
+| Method | Endpoint | Auth |
+|---|---|---|
+| GET | `/orders?status=paid&customerId=1&limit=n` | Không |
+| GET | `/orders/:id` | Không |
+| POST | `/orders` | Bearer |
+| PATCH | `/orders/:id/status` | Bearer |
+
+Tạo đơn — chỉ gửi `code`, `customerId`, `items[].productId`, `items[].qty`:
+
+```json
+{ "code": "ORD-007", "customerId": 1, "items": [{ "productId": 2, "qty": 2 }] }
+```
+
+Server tự đọc `name` + `price` từ `products` để **snapshot** vào `items`. Client gửi kèm `price` cũng bị bỏ qua — giá luôn lấy từ DB.
+
+Lỗi:
+
+| Tình huống | Status | Body |
+|---|---|---|
+| `customerId` không tồn tại | 404 | `CUSTOMER_NOT_FOUND` |
+| `productId` không tồn tại | 404 | `PRODUCT_NOT_FOUND` |
+| Không đủ `stock` | 409 | `OUT_OF_STOCK` + `productId` |
+| Trùng `code` (E11000) | 409 | `DUPLICATE_CODE` |
+| Sai kiểu / thiếu field | 400 | `validationErr` |
+
+Đổi trạng thái:
+
+```json
+{ "status": "paid" }
+```
+
+`status` chỉ nhận `pending`, `paid`, `cancelled`. Đơn đã `cancelled` không đổi được nữa.
+
+### Báo cáo aggregate — `/reports`
+
+| Endpoint | Pipeline |
+|---|---|
+| GET `/reports/revenue-by-customer` | `$match paid` → `$group` theo `customerId` → `$sort` → `$lookup customers` → `$project` |
+| GET `/reports/top-products?limit=5` | `$match paid` → `$unwind items` → `$group` theo `productId` → `$sort` → `$limit` → `$project` |
+| GET `/reports/revenue-by-month` | `$match paid` → `$group` theo `$dateToString('%Y-%m')` → `$sort` → `$project` |
+
+Tất cả chỉ tính đơn `paid`. Tính trong DB nên chỉ trả về vài dòng kết quả thay vì kéo toàn bộ đơn về Node.
+
 ## 8. Test nhanh
 
 ```bash
@@ -160,19 +232,54 @@ Gửi kèm header `Authorization: Bearer <token>`.
 > Query có tiếng Việt phải percent-encode. Với curl dùng
 > `curl -G --data-urlencode "q=giày" http://localhost:3000/products`.
 
-## 9. Kiến trúc
+## 9. Thiết kế dữ liệu đơn hàng
+
+**Ba collection:** `products`, `customers`, `orders`.
+
+**Nhúng hay tách** — theo câu app hay hỏi:
+
+- `items` **nhúng** vào `orders`: các món luôn đọc cùng đơn, một đơn chỉ vài món.
+- `customers` **tách** riêng, `orders` chỉ giữ `customerId`: một khách có nhiều đơn, sửa email chỉ sửa một chỗ.
+- Review sản phẩm nên tách collection: mảng review trong product phình mãi, document tối đa 16MB.
+
+**Snapshot giá:** mỗi item chép `name` + `price` tại lúc mua. Giá lấy từ DB, client gửi kèm cũng bỏ qua. Nhờ vậy đổi giá hôm nay không làm sai hoá đơn cũ.
+
+**Không có khoá ngoại:** `customerId` trỏ tới khách không tồn tại vẫn được MongoDB nhận, nên server phải kiểm khách trước khi tạo đơn (404 nếu không thấy).
+
+**Đúng kiểu dữ liệu:** `createdAt` là `Date` (không phải chuỗi `%d/%m/%Y`), tiền là số nguyên. Sai kiểu thì Mongo không báo lỗi nhưng lọc theo khoảng và sort sẽ sai — vì vậy có `$jsonSchema`:
+
+| Ràng buộc | Ý nghĩa |
+|---|---|
+| `required` | field bắt buộc |
+| `properties` + `bsonType` | nếu có field thì phải đúng kiểu (`int`, `number`, `date`, `objectId`) |
+| `enum` | `status` chỉ `pending`/`paid`/`cancelled` |
+| `validationAction: 'error'` | ghi sai → `Document failed validation` |
+
+Schema là lớp chặn cuối cho mọi đường ghi không qua server (Compass, script). Server vẫn kiểm body trước để trả 400 dễ hiểu.
+
+**Mã đơn không trùng:** unique index trên `orders.code`. Khách bấm "Đặt hàng" 2 lần → request thứ hai bị `E11000 duplicate key` → API trả 409, kho không bị trừ 2 lần.
+
+**Transaction:** tạo đơn là 3 lần ghi (đọc giá, trừ kho từng món, ghi đơn). Nếu sập giữa lúc trừ món 1 và món 2 thì không có transaction sẽ mất hàng mà không có đơn. `session.withTransaction` bảo đảm xong hết hoặc không gì thay đổi. Huỷ đơn cũng dùng transaction để hoàn kho.
+
+## 10. Kiến trúc
 
 ```text
-server.js            connect MongoDB → listen
-router.js            so khớp method + path pattern (hỗ trợ /:id/stock, /:id/restore)
-middleware.js        log + xác thực JWT
-controller.js        đọc query/body, validate, map lỗi → HTTP status
-repository.js        truy vấn Mongo (filter, sort, pagination, $inc, xoá mềm)
-data_source.js       quản lý kết nối (connect / getDb / close)
-utils/               http helpers + validation dùng chung
+server.js                connect MongoDB → listen
+router.js                so khớp method + path pattern (/:id/stock, /:id/restore, /orders/:id/status)
+middleware.js            log + xác thực JWT
+controller.js            sản phẩm: query/body, validate, map lỗi → HTTP status
+customer-controller.js   khách hàng
+order-controller.js      đơn hàng (kiểm khách, map lỗi transaction → 404/409)
+report-controller.js     báo cáo
+repository.js            products: filter, sort, pagination, $inc, xoá mềm
+customer-repository.js   customers
+order-repository.js      orders: transaction tạo đơn / huỷ đơn
+report-repository.js     aggregate pipelines
+data_source.js           kết nối (connect / getDb / getClient / close)
+utils/                   http helpers + validate sản phẩm / khách / đơn
 ```
 
-## 10. Lỗi thường gặp
+## 11. Lỗi thường gặp
 
 | Lỗi | Cách xử lý |
 |---|---|
@@ -181,12 +288,16 @@ utils/               http helpers + validation dùng chung
 | `bad auth : authentication failed` | Sai user/password trong URI |
 | `IP not whitelisted` | Thêm IP vào Atlas → Network Access |
 | `EADDRINUSE :::3000` | Cổng 3000 đang bận |
-| `E11000 duplicate key` | Trùng `name` — API trả `409` |
+| `E11000 duplicate key` | Trùng `name` (products) hoặc `code` (orders) — API trả `409` |
+| `Document failed validation` | Ghi sai `$jsonSchema` — xem lại kiểu field (`int`/`number`/`date`/`enum`) |
+| `Transaction numbers are only allowed on a replica set` | MongoDB local đang chạy standalone; dùng Atlas hoặc bật replica set |
 | `Database is not connected` | Chạy `server.js`, không phải file script khác |
 
-## 11. Lưu ý
+## 12. Lưu ý
 
 - `.env`, `node_modules`, `package-lock.json` không commit.
 - `database.json` là dữ liệu gốc của bài tập cũ (schema trước khi thêm `cost`/`stock`/`category`), server **không** đọc file này nữa.
 - `id` là số tự tăng do collection `counters` cấp; không dùng `ObjectId`.
 - `_id` và `cost` không bao giờ trả ra client.
+- Transaction (tạo đơn, huỷ đơn) cần MongoDB chạy dạng **replica set** — Atlas có sẵn, MongoDB cài local mặc định là standalone nên sẽ báo lỗi.
+- Đơn đã `cancelled` thì không đổi trạng thái được nữa; huỷ đơn tự hoàn kho trong cùng transaction.
